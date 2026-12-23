@@ -328,6 +328,10 @@
 }
 
 
+:root.dark .sidebar-settings-panel .sidebar-settings-row--select .composer-dropdown-trigger {
+  @apply border-zinc-600 bg-zinc-800 text-zinc-100 hover:bg-zinc-700;
+}
+
 :root.dark .composer-dropdown-menu {
   @apply border-zinc-600 bg-zinc-800;
 }

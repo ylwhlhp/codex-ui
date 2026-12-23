@@ -36,7 +36,7 @@ const gatewayMocks = vi.hoisted(() => ({
   revertThreadFileChanges: vi.fn(),
   rollbackThread: vi.fn(),
   setCodexSpeedMode: vi.fn(),
-  setThreadQueueState: vi.fn(),
+  mutateThreadQueue: vi.fn(),
   setWorkspaceRootsState: vi.fn(),
   startThread: vi.fn(),
   startThreadTurn: vi.fn(),
@@ -85,7 +85,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   gatewayMocks.releaseThreadWriter.mockResolvedValue(undefined)
   gatewayMocks.getThreadQueueState.mockResolvedValue({})
-  gatewayMocks.setThreadQueueState.mockResolvedValue(undefined)
+  gatewayMocks.mutateThreadQueue.mockResolvedValue([])
   gatewayMocks.getThreadTitleCache.mockResolvedValue({ titles: {} })
   gatewayMocks.getWorkspaceRootsState.mockRejectedValue(new Error('no workspace roots state'))
   gatewayMocks.getAppServerHealth.mockResolvedValue({
@@ -1736,4 +1736,20 @@ it('routes a follow-up to the active turn instead of replacing it', async () => 
   await state.sendMessageToSelectedThread('start')
   await state.sendMessageToSelectedThread('more')
   expect(gatewayMocks.startThreadTurn.mock.calls.at(-1)?.[8]).toBe('live-1')
+})
+
+it('posts a single message and keeps it visible on failed queue steering', async () => {
+  installTestWindow()
+  gatewayMocks.startThreadTurn.mockResolvedValue('live-1')
+  gatewayMocks.mutateThreadQueue.mockImplementationOnce(async (_threadId, op) => [op.message])
+  const state = useDesktopState()
+  state.primeSelectedThread('test-live')
+  await state.sendMessageToSelectedThread('start')
+  await state.sendMessageToSelectedThread('later', [], [], 'queue')
+  const item = state.selectedThreadQueuedMessages.value[0]
+  expect(item.text).toBe('later')
+  gatewayMocks.mutateThreadQueue.mockRejectedValueOnce(new Error('stale turn'))
+  await state.steerQueuedMessage(item.id)
+  expect(gatewayMocks.mutateThreadQueue).toHaveBeenLastCalledWith('test-live', { action: 'steer', id: item.id, expectedTurnId: 'live-1' })
+  expect(state.selectedThreadQueuedMessages.value[0].text).toBe('later')
 })

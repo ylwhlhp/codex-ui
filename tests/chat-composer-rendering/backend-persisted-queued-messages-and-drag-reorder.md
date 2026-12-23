@@ -31,3 +31,11 @@ Queued messages are saved through the backend, survive page refresh, and can be 
 - Delete any queued test messages that should not be sent
 
 ---
+
+### Shared queue and delivery acknowledgement
+
+Open two windows on one disposable running thread. Add different messages simultaneously,
+move one and reload both. Both additions and the new order must survive. Force one stale
+steer request, verify the message stays queued, then steer it from both windows. Only one
+delivery should succeed. The queue is removed after acknowledgement. Close the windows
+and clean up only the disposable thread. Older tabs using PUT must refresh first.

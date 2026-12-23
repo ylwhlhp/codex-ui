@@ -24,7 +24,7 @@ import {
   getThreadQueueState,
   getWorkspaceRootsState,
   setCodexSpeedMode,
-  setThreadQueueState,
+  mutateThreadQueue,
   setWorkspaceRootsState,
   getThreadTitleCache,
   persistThreadTitle,
@@ -35,7 +35,7 @@ import {
   startThreadTurn,
   type RpcNotification,
   type SkillInfo,
-  type ThreadQueueState,
+  type QueueOperation,
   type WorkspaceRootsState,
 } from '../api/codexGateway'
 import { CodexApiError } from '../api/codexErrors'
@@ -1489,7 +1489,7 @@ export function useDesktopState() {
     fallbackRetried: boolean
   }
   const queuedMessagesByThreadId = ref<Record<string, QueuedMessage[]>>({})
-  const queueProcessingByThreadId = ref<Record<string, boolean>>({})
+  let queueOperations = Promise.resolve()
   let hasLoadedPersistedQueueState = false
   const eventUnreadByThreadId = ref<Record<string, boolean>>({})
   const availableModelIds = ref<string[]>([])
@@ -2336,11 +2336,6 @@ export function useDesktopState() {
     threadListedByServerById.value = pruneThreadStateMap(threadListedByServerById.value, activeThreadIds)
     persistedUserMessageByThreadId.value = pruneThreadStateMap(persistedUserMessageByThreadId.value, activeThreadIds)
     threadModelProviderByThreadId.value = pruneThreadStateMap(threadModelProviderByThreadId.value, activeThreadIds)
-    const nextQueuedMessages = pruneThreadStateMap(queuedMessagesByThreadId.value, activeThreadIds)
-    if (nextQueuedMessages !== queuedMessagesByThreadId.value) {
-      queuedMessagesByThreadId.value = nextQueuedMessages
-      persistQueueState()
-    }
     threadTokenUsageByThreadId.value = pruneThreadStateMap(threadTokenUsageByThreadId.value, activeThreadIds)
     eventUnreadByThreadId.value = pruneThreadStateMap(eventUnreadByThreadId.value, activeThreadIds)
     inProgressById.value = pruneThreadStateMap(inProgressById.value, activeThreadIds)
@@ -4299,41 +4294,29 @@ export function useDesktopState() {
     applyThreadFlags()
   }
 
-  function normalizeQueueStateForPersistence(state: Record<string, QueuedMessage[]>): ThreadQueueState {
-    const next: ThreadQueueState = {}
-    for (const [threadId, queue] of Object.entries(state)) {
-      const normalizedThreadId = threadId.trim()
-      if (!normalizedThreadId || queue.length === 0) continue
-      next[normalizedThreadId] = queue.map((message) => ({
-        id: message.id,
-        text: message.text,
-        imageUrls: [...message.imageUrls],
-        skills: message.skills.map((skill) => ({ name: skill.name, path: skill.path })),
-        fileAttachments: message.fileAttachments.map((attachment) => ({
-          label: attachment.label,
-          path: attachment.path,
-          fsPath: attachment.fsPath,
-        })),
-        collaborationMode: message.collaborationMode,
-      }))
-    }
-    return next
+  // Apply notifications and HTTP replies in issue order, including after reconnect.
+  function serializeQueue(task: () => Promise<void>): Promise<void> {
+    const run = queueOperations.then(task)
+    queueOperations = run.catch(() => {})
+    return run
   }
 
-  function persistQueueState(): void {
-    void setThreadQueueState(normalizeQueueStateForPersistence(queuedMessagesByThreadId.value)).catch(() => {
-      // Queue persistence is best-effort; keep the current in-memory queue usable.
+  function updateQueue(threadId: string, operation: QueueOperation): Promise<void> {
+    return serializeQueue(async () => {
+      try {
+        const queue = await mutateThreadQueue(threadId, operation)
+        queuedMessagesByThreadId.value = { ...queuedMessagesByThreadId.value, [threadId]: queue }
+      } catch (cause) {
+        error.value = cause instanceof Error ? cause.message : 'Failed to update queued message'
+        throw cause
+      }
     })
   }
 
   async function loadPersistedQueueStateIfNeeded(): Promise<void> {
     if (hasLoadedPersistedQueueState) return
     hasLoadedPersistedQueueState = true
-    try {
-      queuedMessagesByThreadId.value = await getThreadQueueState()
-    } catch {
-      // Backend queue state is optional during startup.
-    }
+    await refreshQueue()
   }
 
   function removeArchivedThreadFromLoadedLists(threadId: string): void {
@@ -4974,27 +4957,14 @@ export function useDesktopState() {
     if (isInProgress && mode === 'queue') {
       const queue = queuedMessagesByThreadId.value[threadId] ?? []
       const id = `q-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      const nextQueue = [...queue]
-      const insertIndex = typeof queueInsertIndex === 'number'
-        ? Math.max(0, Math.min(queueInsertIndex, nextQueue.length))
-        : nextQueue.length
-      nextQueue.splice(insertIndex, 0, {
-        id,
-        text: nextText,
-        imageUrls,
-        skills,
-        fileAttachments,
-        collaborationMode: collaborationModeOverride === 'plan'
-          ? 'plan'
-          : collaborationModeOverride === 'default'
-            ? 'default'
-            : selectedCollaborationMode.value,
+      await updateQueue(threadId, {
+        action: 'add',
+        beforeId: typeof queueInsertIndex === 'number' ? queue[queueInsertIndex]?.id : undefined,
+        message: {
+          id, text: nextText, imageUrls, skills, fileAttachments,
+          collaborationMode: collaborationModeOverride ?? selectedCollaborationMode.value,
+        },
       })
-      queuedMessagesByThreadId.value = {
-        ...queuedMessagesByThreadId.value,
-        [threadId]: nextQueue,
-      }
-      persistQueueState()
       return
     }
 
@@ -5240,27 +5210,22 @@ export function useDesktopState() {
     }
   }
 
-  async function processQueuedMessages(threadId: string): Promise<void> {
-    if (queueProcessingByThreadId.value[threadId] === true) return
-    queueProcessingByThreadId.value = {
-      ...queueProcessingByThreadId.value,
-      [threadId]: true,
-    }
-    try {
-      queuedMessagesByThreadId.value = await getThreadQueueState()
-    } catch {
-      // Backend queue state is optional during transient bridge failures.
-    } finally {
-      queueProcessingByThreadId.value = omitKey(queueProcessingByThreadId.value, threadId)
-    }
+  let refreshPending = false
+  function refreshQueue(): Promise<void> {
+    if (refreshPending) return queueOperations
+    refreshPending = true
+    return serializeQueue(async () => {
+      refreshPending = false
+      try {
+        queuedMessagesByThreadId.value = await getThreadQueueState()
+      } catch {
+        hasLoadedPersistedQueueState = false
+      }
+    })
   }
 
   function scheduleQueueStateRefresh(threadId: string): void {
-    void processQueuedMessages(threadId)
-    if (typeof window === 'undefined') return
-    window.setTimeout(() => {
-      void processQueuedMessages(threadId)
-    }, 650)
+    if (queuedMessagesByThreadId.value[threadId]?.length) void refreshQueue()
   }
 
   async function interruptSelectedThreadTurn(): Promise<void> {
@@ -5623,7 +5588,12 @@ export function useDesktopState() {
     void loadPendingServerRequestsFromBridge()
     void refreshAppServerHealth()
     stopNotificationStream = subscribeCodexNotifications((notification) => {
+      if (notification.method === 'codex-ui/queue-changed') {
+        void refreshQueue()
+        return
+      }
       if (notification.method === 'ready') {
+        void refreshQueue()
         clearAllTransientTurnErrors()
         const revision = readReadyRevision(notification.params)
         const forceThreads = revision !== null && revision > lastRealtimeRevision
@@ -5715,8 +5685,7 @@ export function useDesktopState() {
     threadListedByServerById.value = {}
     persistedUserMessageByThreadId.value = {}
     queuedMessagesByThreadId.value = {}
-    queueProcessingByThreadId.value = {}
-    persistQueueState()
+    hasLoadedPersistedQueueState = false
     codexRateLimit.value = null
     threadTokenUsageByThreadId.value = {}
   }
@@ -5727,48 +5696,28 @@ export function useDesktopState() {
     return queuedMessagesByThreadId.value[threadId] ?? []
   })
 
-  function removeQueuedMessage(messageId: string): void {
+  async function removeQueuedMessage(id: string): Promise<boolean> {
     const threadId = selectedThreadId.value
-    if (!threadId) return
-    const queue = queuedMessagesByThreadId.value[threadId]
-    if (!queue) return
-    const next = queue.filter((m) => m.id !== messageId)
-    queuedMessagesByThreadId.value = next.length > 0
-      ? { ...queuedMessagesByThreadId.value, [threadId]: next }
-      : omitKey(queuedMessagesByThreadId.value, threadId)
-    persistQueueState()
+    if (!threadId) return false
+    return updateQueue(threadId, { action: 'remove', id }).then(() => true, () => false)
   }
 
-  function reorderQueuedMessage(draggedId: string, targetId: string): void {
+  function reorderQueuedMessage(id: string, targetId: string): void {
+    const threadId = selectedThreadId.value
+    if (!threadId || id === targetId) return
+    void updateQueue(threadId, { action: 'move', id, targetId }).catch(() => {})
+  }
+
+  async function steerQueuedMessage(id: string): Promise<void> {
     const threadId = selectedThreadId.value
     if (!threadId) return
-    const queue = queuedMessagesByThreadId.value[threadId]
-    if (!queue) return
-
-    const fromIndex = queue.findIndex((m) => m.id === draggedId)
-    const toIndex = queue.findIndex((m) => m.id === targetId)
-    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return
-
-    const next = [...queue]
-    const [moved] = next.splice(fromIndex, 1)
-    next.splice(toIndex, 0, moved)
-    queuedMessagesByThreadId.value = {
-      ...queuedMessagesByThreadId.value,
-      [threadId]: next,
+    try {
+      const expectedTurnId = activeTurnIdByThreadId.value[threadId] || (await getThreadDetail(threadId)).activeTurnId
+      if (!expectedTurnId) throw new Error('No active turn. The queued message will be sent automatically.')
+      await updateQueue(threadId, { action: 'steer', id, expectedTurnId })
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : 'Failed to steer queued message'
     }
-    persistQueueState()
-  }
-
-  function steerQueuedMessage(messageId: string): void {
-    const threadId = selectedThreadId.value
-    if (!threadId) return
-    const queue = queuedMessagesByThreadId.value[threadId]
-    if (!queue) return
-    const msg = queue.find((m) => m.id === messageId)
-    if (!msg) return
-    removeQueuedMessage(messageId)
-    setSelectedCollaborationMode(msg.collaborationMode)
-    void sendMessageToSelectedThread(msg.text, msg.imageUrls, msg.skills, 'steer', msg.fileAttachments)
   }
 
   function primeSelectedThread(threadId: string, options: { persist?: boolean } = {}): void {

@@ -2746,15 +2746,23 @@ export async function getThreadQueueState(): Promise<ThreadQueueState> {
   return normalizeThreadQueueState(envelope.data)
 }
 
-export async function setThreadQueueState(nextState: ThreadQueueState): Promise<void> {
+export type QueueOperation =
+  | { action: 'add'; message: StoredQueuedMessage; beforeId?: string }
+  | { action: 'remove'; id: string }
+  | { action: 'move'; id: string; targetId: string }
+  | { action: 'steer'; id: string; expectedTurnId: string }
+
+export async function mutateThreadQueue(threadId: string, operation: QueueOperation): Promise<StoredQueuedMessage[]> {
   const response = await fetch('/codex-api/thread-queue-state', {
-    method: 'PUT',
+    method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(normalizeThreadQueueState(nextState)),
+    body: JSON.stringify({ threadId, ...operation }),
   })
-  if (!response.ok) {
-    throw new Error('Failed to save thread queue state')
+  const payload = await response.json()
+  if (!response.ok || !Array.isArray(payload?.data?.[threadId])) {
+    throw new Error(payload?.error || 'Failed to update queued message')
   }
+  return normalizeThreadQueueState(payload.data)[threadId] ?? []
 }
 
 export async function createWorktree(sourceCwd: string, baseBranch?: string): Promise<WorktreeCreateResult> {

@@ -5679,14 +5679,8 @@ function normalizeThreadQueueState(value: unknown): ThreadQueueState {
 let threadQueueMutationChain: Promise<unknown> = Promise.resolve()
 
 async function readThreadQueueState(): Promise<ThreadQueueState> {
-  const statePath = getCodexGlobalStatePath()
-  try {
-    const raw = await readFile(statePath, 'utf8')
-    const payload = asRecord(JSON.parse(raw)) ?? {}
-    return normalizeThreadQueueState(payload[THREAD_QUEUE_STATE_KEY])
-  } catch {
-    return {}
-  }
+  const payload = await readCodexGlobalStateForMutation()
+  return normalizeThreadQueueState(payload[THREAD_QUEUE_STATE_KEY])
 }
 
 async function writeThreadQueueStateUnlocked(nextState: ThreadQueueState): Promise<void> {
@@ -5711,25 +5705,6 @@ async function withThreadQueueStateUpdate<T>(
   })
   threadQueueMutationChain = run.catch(() => {})
   return run
-}
-
-async function writeThreadQueueState(nextState: ThreadQueueState): Promise<void> {
-  await withThreadQueueStateUpdate(() => ({
-    nextState: normalizeThreadQueueState(nextState),
-    result: undefined,
-  }))
-}
-
-async function appendThreadQueuedMessage(threadId: string, message: StoredQueuedMessage): Promise<void> {
-  const normalizedThreadId = threadId.trim()
-  if (!normalizedThreadId) throw new Error('threadId is required')
-  await withThreadQueueStateUpdate((state) => ({
-    nextState: {
-      ...state,
-      [normalizedThreadId]: [...(state[normalizedThreadId] ?? []), message],
-    },
-    result: undefined,
-  }))
 }
 
 function normalizeReasoningEffort(value: unknown): ReasoningEffort | '' {
@@ -6666,6 +6641,12 @@ class AppServerProcess {
     }
   }
 
+  notifyQueueChanged(threadId: string): void {
+    for (const listener of this.notificationListeners) {
+      listener({ method: 'codex-ui/queue-changed', params: { threadId } })
+    }
+  }
+
   private emitNotification(notification: { method: string; params: unknown }): void {
     this.recordStreamEvent(notification)
     this.captureItemFromNotification(notification)
@@ -7291,20 +7272,15 @@ export class BackendQueueProcessor {
     try {
       let shouldScheduleAnotherDrain = false
       await this.threadWriterCoordinator.runExclusive(threadId, async () => {
-        const canStart = await this.canStartQueuedTurn(threadId)
-        if (!canStart) {
-          shouldScheduleAnotherDrain = await this.hasQueuedTurns(threadId)
+        const message = (await readThreadQueueState())[threadId]?.[0]
+        if (!message) return
+        if (!await this.canStartQueuedTurn(threadId)) {
+          shouldScheduleAnotherDrain = true
           return
         }
-        const next = await this.popNextQueuedTurn(threadId)
-        if (!next) return
-        try {
-          await this.startQueuedTurn(next)
-          shouldScheduleAnotherDrain = await this.hasQueuedTurns(threadId)
-        } catch {
-          await this.restoreQueuedTurn(next)
-          shouldScheduleAnotherDrain = true
-        }
+        await this.startQueuedTurn({ threadId, message })
+        const remaining = await this.updateLocked(threadId, { action: 'remove', id: message.id })
+        shouldScheduleAnotherDrain = remaining.length > 0
       })
       if (shouldScheduleAnotherDrain) {
         this.scheduleThreadQueueDrain(threadId)
@@ -7315,12 +7291,6 @@ export class BackendQueueProcessor {
     } finally {
       this.processingThreadIds.delete(threadId)
     }
-  }
-
-  private async hasQueuedTurns(threadId: string): Promise<boolean> {
-    const state = await readThreadQueueState()
-    const queue = state[threadId]
-    return Array.isArray(queue) && queue.length > 0
   }
 
   private async canStartQueuedTurn(threadId: string): Promise<boolean> {
@@ -7336,35 +7306,55 @@ export class BackendQueueProcessor {
     return !turns.some((turn) => readNonEmptyString(asRecord(turn)?.status) === 'inProgress')
   }
 
-  private async popNextQueuedTurn(threadId: string): Promise<BackendQueuedTurn | null> {
-    return withThreadQueueStateUpdate((state) => {
-      const queue = state[threadId]
-      if (!queue || queue.length === 0) {
-        return { nextState: state, result: null }
+  async mutate(threadId: string, operation: Record<string, unknown>): Promise<StoredQueuedMessage[]> {
+    if (!threadId.trim() || Object.prototype.hasOwnProperty.call(Object.prototype, threadId)) throw new Error('Invalid thread ID')
+    return this.threadWriterCoordinator.runExclusive(threadId, async () => {
+      if (operation.action === 'steer') {
+        const message = (await readThreadQueueState())[threadId]?.find(item => item.id === operation.id)
+        if (!message) throw new Error('Queued message already handled')
+        const expectedTurnId = readNonEmptyString(operation.expectedTurnId)
+        if (!expectedTurnId) throw new Error('No active turn to steer')
+        const { input } = await this.buildQueuedTurnParams({ threadId, message }, true)
+        const reply = asRecord(await this.appServer.rpc('turn/steer', {
+          threadId, expectedTurnId, input, clientUserMessageId: message.id,
+        }))
+        if (reply?.turnId !== expectedTurnId) throw new Error('Could not confirm delivery to the active turn')
+        return this.updateLocked(threadId, { action: 'remove', id: message.id })
       }
-
-      const [message, ...rest] = queue
-      const nextState = { ...state }
-      if (rest.length > 0) {
-        nextState[threadId] = rest
-      } else {
-        delete nextState[threadId]
-      }
-      return { nextState, result: { threadId, message } }
+      const queue = await this.updateLocked(threadId, operation)
+      if (operation.action === 'add') this.scheduleThreadQueueDrain(threadId, 0)
+      return queue
     })
   }
 
-  private async restoreQueuedTurn(turn: BackendQueuedTurn): Promise<void> {
-    await withThreadQueueStateUpdate((state) => {
-      const queue = state[turn.threadId] ?? []
-      return {
-        nextState: {
-          ...state,
-          [turn.threadId]: [turn.message, ...queue],
-        },
-        result: undefined,
+  private async updateLocked(threadId: string, op: Record<string, unknown>): Promise<StoredQueuedMessage[]> {
+    const saved = await withThreadQueueStateUpdate(state => {
+      const queue = [...(state[threadId] ?? [])]
+      if (op.action === 'add') {
+        const item = normalizeStoredQueuedMessage(op.message)
+        if (!item || (!item.text.trim() && !item.imageUrls.length && !item.fileAttachments.length)) {
+          throw new Error('Invalid queued message')
+        }
+        if (!queue.some(m => m.id === item.id)) {
+          const at = queue.findIndex(m => m.id === op.beforeId)
+          queue.splice(at < 0 ? queue.length : at, 0, item)
+        }
+      } else if (op.action === 'move' || op.action === 'remove') {
+        const from = queue.findIndex(m => m.id === op.id)
+        if (from < 0) throw new Error('Queued message already handled')
+        const to = queue.findIndex(m => m.id === op.targetId)
+        const [item] = queue.splice(from, 1)
+        if (op.action === 'move') {
+          if (to < 0) throw new Error('Queue order changed. Please retry.')
+          queue.splice(to, 0, item)
+        }
+      } else {
+        throw new Error('Unknown queue operation')
       }
+      return { nextState: { ...state, [threadId]: queue }, result: queue }
     })
+    this.appServer.notifyQueueChanged?.(threadId)
+    return saved
   }
 
   private async resolveCollaborationModeSettings(mode: CollaborationModeKind): Promise<ResolvedCollaborationModeSettings> {
@@ -7404,7 +7394,7 @@ export class BackendQueueProcessor {
     throw new Error(`${mode === 'plan' ? 'Plan' : 'Default'} mode requires an available model.`)
   }
 
-  private async buildQueuedTurnParams(turn: BackendQueuedTurn): Promise<Record<string, unknown>> {
+  private async buildQueuedTurnParams(turn: BackendQueuedTurn, steer = false): Promise<Record<string, unknown>> {
     const localImageAttachments: StoredQueuedMessage['fileAttachments'] = []
     for (const imageUrl of turn.message.imageUrls) {
       const localImagePath = extractLocalImagePathFromUrl(imageUrl.trim())
@@ -7442,8 +7432,10 @@ export class BackendQueueProcessor {
 
     const params: Record<string, unknown> = {
       threadId: turn.threadId,
+      clientUserMessageId: turn.message.id,
       input,
     }
+    if (steer) return params
     if (dedupedFileAttachments.length > 0) {
       params.attachments = dedupedFileAttachments.map((f) => ({ label: f.label, path: f.path, fsPath: f.fsPath }))
     }
@@ -7466,10 +7458,11 @@ export class BackendQueueProcessor {
   }
 
   private async startQueuedTurn(turn: BackendQueuedTurn): Promise<void> {
-    await this.threadWriterCoordinator.startTurnLocked(
+    const result = asRecord(await this.threadWriterCoordinator.startTurnLocked(
       turn.threadId,
       await this.buildQueuedTurnParams(turn),
-    )
+    ))
+    if (!readNonEmptyString(asRecord(result?.turn)?.id)) throw new Error('Turn delivery not confirmed')
   }
 }
 
@@ -7609,7 +7602,7 @@ type SharedBridgeState = {
 }
 
 const SHARED_BRIDGE_KEY = '__codexRemoteSharedBridge__'
-const SHARED_BRIDGE_VERSION = 'experimental-api-v4'
+const SHARED_BRIDGE_VERSION = 'experimental-api-v5'
 
 function getSharedBridgeState(): SharedBridgeState {
   const globalScope = globalThis as typeof globalThis & {
@@ -9395,16 +9388,20 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         return
       }
 
-      if (req.method === 'PUT' && url.pathname === '/codex-api/thread-queue-state') {
-        const payload = await readJsonBody(req)
-        const record = asRecord(payload)
-        if (!record) {
-          setJson(res, 400, { error: 'Invalid body: expected object' })
-          return
+      if (url.pathname === '/codex-api/thread-queue-state' && req.method === 'PUT') {
+        setJson(res, 409, { error: 'Refresh your browser to update the shared queue safely.' })
+        return
+      }
+
+      if (req.method === 'POST' && url.pathname === '/codex-api/thread-queue-state') {
+        const operation = asRecord(await readJsonBody(req)) ?? {}
+        const threadId = readNonEmptyString(operation.threadId)
+        try {
+          const queue = await backendQueueProcessor.mutate(threadId, operation)
+          setJson(res, 200, { data: { [threadId]: queue } })
+        } catch (error) {
+          setJson(res, 409, { error: error instanceof Error ? error.message : 'Queue update failed' })
         }
-        await writeThreadQueueState(normalizeThreadQueueState(record))
-        void backendQueueProcessor.scheduleAllQueuedThreads()
-        setJson(res, 200, { ok: true })
         return
       }
 
@@ -9832,8 +9829,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
           setJson(res, 404, { error: 'Automation not found for thread' })
           return
         }
-        await appendThreadQueuedMessage(threadId, buildHeartbeatQueuedMessage(automation))
-        backendQueueProcessor.scheduleThreadQueueDrain(threadId, 0)
+        await backendQueueProcessor.mutate(threadId, { action: 'add', message: buildHeartbeatQueuedMessage(automation) })
         setJson(res, 200, { data: { queued: true } })
         return
       }

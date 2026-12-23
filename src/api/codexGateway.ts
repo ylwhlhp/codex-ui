@@ -1,3 +1,4 @@
+import { updateModelOptions, resolveEffort } from '../modelCapabilities'
 import {
   fetchRpcMethodCatalog,
   fetchRpcNotificationCatalog,
@@ -12,7 +13,6 @@ import type {
   ConfigReadResponse,
   GetAccountRateLimitsResponse,
   ModelListResponse,
-  ReasoningEffort,
   ThreadForkResponse,
   ThreadListResponse,
   ThreadReadResponse,
@@ -30,6 +30,7 @@ import {
   readThreadInProgressFromResponse,
 } from './normalizers/v2'
 import type {
+  ReasoningEffort,
   SpeedMode,
   UiAccountEntry,
   UiAccountQuotaStatus,
@@ -733,10 +734,7 @@ async function enrichThreadMessagesWithFallback(threadId: string, messages: UiMe
 }
 
 function normalizeReasoningEffort(value: unknown): ReasoningEffort | '' {
-  const allowed: ReasoningEffort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh']
-  return typeof value === 'string' && allowed.includes(value as ReasoningEffort)
-    ? (value as ReasoningEffort)
-    : ''
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 function normalizeSpeedMode(value: unknown): SpeedMode {
@@ -1970,7 +1968,8 @@ export async function startThreadTurn(
     if (normalizedModel) {
       params.model = normalizedModel
     }
-    if (typeof effort === 'string' && effort.length > 0) {
+    if (effort) {
+      effort = resolveEffort(normalizedModel, effort)
       params.effort = effort
     }
     if (collaborationMode) {
@@ -2120,10 +2119,12 @@ export async function getAvailableModelIds(options: { includeProviderModels?: bo
   const providerModels = shouldIncludeProviderModels ? await fetchProviderModelIds(options.providerId) : null
 
   if (providerModels?.exclusive || options.requireProviderModels) {
+    updateModelOptions([])
     return providerModels?.ids ?? []
   }
 
   const payload = await callRpc<ModelListResponse>('model/list', {})
+  updateModelOptions(payload.data)
   const ids: string[] = []
   for (const row of payload.data) {
     const candidate = row.id || row.model

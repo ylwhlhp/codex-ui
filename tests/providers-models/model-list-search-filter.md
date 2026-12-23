@@ -25,3 +25,9 @@ Search/filter input in the model selection dropdown.
 - No permanent changes needed
 
 ---
+
+### Model-specific controls
+With a disposable catalogue advertising high and max only, select that model and verify
+both controls are available and other effort levels are absent. Check that unsupported
+preferences fall back to the advertised default. Switch to a model without a fast tier.
+Verify Fast mode is hidden. Restore the normal catalogue.

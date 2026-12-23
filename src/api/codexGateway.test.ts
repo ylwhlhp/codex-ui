@@ -1,3 +1,4 @@
+import { modelOptionsFor, resolveEffort } from '../modelCapabilities'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   getAppServerHealth,
@@ -441,4 +442,17 @@ describe('live message routing', () => {
     await expect(startThreadTurn('t', 'more', [], undefined, undefined, [], [], undefined, 'active')).rejects.toThrow()
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
+})
+
+it('uses the model catalogue for new effort levels, defaults and fast capability', async () => {
+  const data = [{ id: 'test-new', defaultReasoningEffort: 'max', additionalSpeedTiers: ['fast'],
+    supportedReasoningEfforts: [{ reasoningEffort: 'high' }, { reasoningEffort: 'max' }, { reasoningEffort: 'max' }] }]
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ result: { data } })))
+  try {
+    await getAvailableModelIds({ includeProviderModels: false })
+    expect(modelOptionsFor('test-new')).toMatchObject({ efforts: ['high', 'max'], fast: true })
+    expect(resolveEffort('test-new', 'medium')).toBe('max')
+    expect(resolveEffort('test-new', 'high')).toBe('high')
+    expect(resolveEffort('unknown', 'medium')).toBe('medium')
+  } finally { vi.unstubAllGlobals() }
 })

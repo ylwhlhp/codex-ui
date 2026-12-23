@@ -50,3 +50,9 @@ it('reads the executable version from the handshake including alpha builds', () 
   expect(readCliVersion('codex-web-local/0.166.0-alpha.5.1 (Windows)')).toBe('0.166.0-alpha.5.1')
   expect(readCliVersion(undefined)).toBeUndefined()
 })
+
+it('does not override host defaults in the development launcher', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const source = await readFile(new URL('../../scripts/dev.cjs', import.meta.url), 'utf8')
+  expect(source).not.toMatch(/CODEXUI_(SANDBOX_MODE|APPROVAL_POLICY):/)
+})

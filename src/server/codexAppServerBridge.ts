@@ -1,3 +1,4 @@
+import { readHistoryPage, revertHistory } from './threadHistory.js'
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rename, rm, mkdir, stat, cp, lstat, readlink, symlink, realpath, utimes } from 'node:fs/promises'
@@ -7182,6 +7183,16 @@ export async function dispatchBridgeRpc(
   params: unknown,
 ): Promise<unknown> {
   const paramsRecord = asRecord(params) ?? {}
+  if (method === 'thread/rollback') {
+    const threadId = readNonEmptyString(paramsRecord.threadId)
+    return threadWriterCoordinator.runExclusive(threadId, () => revertHistory(
+      appServer, threadId, Number(paramsRecord.numTurns), readNonEmptyString(paramsRecord.beforeTurnId) || undefined,
+    ))
+  }
+  if (method === 'thread/read' && paramsRecord.includeTurns === true) {
+    const page = await readHistoryPage(appServer, readNonEmptyString(paramsRecord.threadId), THREAD_RESPONSE_TURN_LIMIT)
+    if (page) return page
+  }
   if (method === 'codex-ui/turn/start' || method === 'turn/start') {
     return threadWriterCoordinator.startTurn(paramsRecord)
   }
@@ -8327,6 +8338,15 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
             return
           }
 
+          const page = await readHistoryPage(appServer, threadId, limit, beforeTurnId)
+          if (page) {
+            const merged = mergeStreamTurnErrorsIntoThreadResult(appServer, page)
+            const sanitized = await sanitizeThreadTurnsInlinePayloads('thread/read', merged)
+            const result = await mergeSessionSkillInputsIntoThreadResult(sanitized)
+            const startTurnIndex = page.threadTurnStartIndex ?? 0
+            setJson(res, 200, { result, startTurnIndex, hasMoreOlder: startTurnIndex > 0 })
+            return
+          }
           const threadReadResult = mergeStreamTurnErrorsIntoThreadResult(appServer, await appServer.readThreadForTurnPage(threadId))
           const record = asRecord(threadReadResult)
           const thread = asRecord(record?.thread)

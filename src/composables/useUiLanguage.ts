@@ -136,6 +136,7 @@ const zhCN: Record<string, string> = {
   'Updating': '更新中',
   'Edit this message': '编辑此消息',
   'Edit message': '编辑消息',
+  'Remove this message and all later turns from the conversation? Local files will stay unchanged.': '要撤回这条消息及之后的全部对话吗？本地文件将保持不变。',
   'Fork thread from this response': '从此回复分叉线程',
   'Fork': '分叉',
   'Response copied': '回复已复制',

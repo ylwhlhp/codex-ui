@@ -4184,7 +4184,9 @@ function onInterruptTurn(): void {
   void interruptSelectedThreadTurn()
 }
 
-function onRollback(payload: { turnId: string }): void {
+async function onRollback(payload: { turnId: string }): Promise<void> {
+  const threadId = selectedThreadId.value
+  if (!threadId || !window.confirm(t('Remove this message and all later turns from the conversation? Local files will stay unchanged.'))) return
   const targetTurnId = payload.turnId.trim()
   if (targetTurnId.length > 0) {
     const rollbackUserMessage = [...filteredMessages.value]
@@ -4194,11 +4196,11 @@ function onRollback(payload: { turnId: string }): void {
         && (message.turnId?.trim() ?? '') === targetTurnId
         && message.text.trim().length > 0
       ))
-    if (rollbackUserMessage?.text && threadComposerRef.value) {
+    const reverted = await rollbackSelectedThread(targetTurnId)
+    if (reverted && selectedThreadId.value === threadId && rollbackUserMessage?.text && threadComposerRef.value) {
       threadComposerRef.value.appendTextToDraft(rollbackUserMessage.text)
     }
   }
-  void rollbackSelectedThread(payload.turnId)
 }
 
 function onImplementPlan(payload: { turnId: string }): void {

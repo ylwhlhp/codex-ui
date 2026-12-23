@@ -1620,8 +1620,8 @@ export async function renameThread(threadId: string, threadName: string): Promis
   await callRpc('thread/name/set', { threadId, name: threadName })
 }
 
-export async function rollbackThread(threadId: string, numTurns: number): Promise<UiMessage[]> {
-  const payload = await callRpc<ThreadReadResponse>('thread/rollback', { threadId, numTurns })
+export async function rollbackThread(threadId: string, numTurns: number, beforeTurnId?: string): Promise<UiMessage[]> {
+  const payload = await callRpc<ThreadReadResponse>('thread/rollback', { threadId, numTurns, beforeTurnId })
   return normalizeThreadMessagesV2(payload, readThreadTurnStartIndex(payload))
 }
 

@@ -2,7 +2,13 @@ export type CodexProcessState = 'stopped' | 'starting' | 'ready' | 'restarting' 
 
 export type CodexCommandSource = 'environment' | 'path' | 'package' | 'unavailable'
 
+export type TurnAccess = 'read-only' | 'workspace-write' | 'danger-full-access'
+
 export type CodexAppServerHealth = {
+  cliVersion?: string
+  commandPath?: string
+  sandboxMode?: TurnAccess
+  approvalPolicy?: string
   state: CodexProcessState
   commandSource: CodexCommandSource
   codexHome: string

@@ -6,6 +6,12 @@ const UI_LANGUAGE_STORAGE_KEY = 'codex-web-local.ui-language.v1'
 
 const zhCN: Record<string, string> = {
   'English': 'English',
+  'Read only': '只读',
+  'Project files': '项目内修改',
+  'Full access': '完全访问',
+  'New task access': '新任务权限',
+  'Allow full access for new tasks in this tab?': '允许此标签页后续新任务完全访问电脑吗？',
+  'Applies to new turns in this tab. Running turns keep their current permissions.': '适用于此标签页的新任务，正在执行的任务权限不变。',
   'Simplified Chinese': '简体中文',
   'Search threads': '搜索线程',
   'Filter threads...': '筛选线程...',

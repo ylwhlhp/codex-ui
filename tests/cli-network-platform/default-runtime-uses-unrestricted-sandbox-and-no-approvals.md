@@ -1,19 +1,9 @@
-### Feature: Default runtime uses unrestricted sandbox and no approvals
+### Feature: Explicit host access and browser permissions
 
-#### Prerequisites
-- Build artifacts are available (or run directly from source in this repo).
-- No `CODEXUI_SANDBOX_MODE` or `CODEXUI_APPROVAL_POLICY` environment variables are exported in the shell.
-
-#### Steps
-1. Start the app from this repository without passing `--sandbox-mode` or `--approval-policy`.
-2. Observe startup logs for the printed runtime config lines.
-3. Confirm the logs show `Codex sandbox: danger-full-access` and `Approval policy: never`.
-4. Stop the app and restart with explicit overrides, for example `--sandbox-mode workspace-write --approval-policy on-request`.
-5. Confirm startup logs now show the override values.
-
-#### Expected Results
-- Default startup (no flags/env) uses `danger-full-access` sandbox and `never` approval policy.
-- Explicit CLI overrides still take precedence and are applied correctly.
-
-#### Rollback/Cleanup
-- Unset any temporary env vars used for override checks.
+Use a disposable local project with no real tasks. Start without overrides and verify
+workspace-write and on-request. In Settings, check the CLI version and hover for the
+command path. Select read-only, send a new task and inspect its sandbox policy.
+A second tab should keep the host default. Confirm a queued task retains its selection.
+Repeat with an explicitly read-only host and check higher choices are absent. On an
+isolated host with explicit danger-full-access, verify the full option and confirmation.
+Stop the test host and discard only the disposable project.

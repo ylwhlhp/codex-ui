@@ -21,7 +21,7 @@ import type {
   Turn,
 } from './appServerDtos'
 import { CodexApiError, extractErrorMessage, normalizeCodexApiError } from './codexErrors'
-import type { CodexAppServerHealth } from '../realtimeProtocol'
+import type { CodexAppServerHealth, TurnAccess } from '../realtimeProtocol'
 import {
   readActiveTurnIdFromResponse,
   normalizeThreadGroupsV2,
@@ -295,6 +295,7 @@ let workspaceRootsStatePromise: Promise<WorkspaceRootsState> | null = null
 let cachedWorkspaceRootsState: WorkspaceRootsState | null = null
 
 export type StoredQueuedMessage = {
+  uiAccess?: TurnAccess
   id: string
   text: string
   imageUrls: string[]
@@ -1912,6 +1913,7 @@ export async function startThreadTurn(
   fileAttachments: FileAttachmentParam[] = [],
   collaborationMode?: CollaborationModeKind,
   expectedTurnId?: string,
+  uiAccess?: TurnAccess,
 ): Promise<string> {
   try {
     const normalizedModel = model?.trim() ?? ''
@@ -1963,6 +1965,7 @@ export async function startThreadTurn(
       threadId,
       input,
     }
+    if (uiAccess) params.uiAccess = uiAccess
     if (attachments.length > 0) params.attachments = attachments
     if (normalizedModel) {
       params.model = normalizedModel
@@ -2663,6 +2666,8 @@ function normalizeStoredQueuedMessage(value: unknown): StoredQueuedMessage | nul
     imageUrls,
     skills,
     fileAttachments,
+    uiAccess: record.uiAccess === 'read-only' || record.uiAccess === 'workspace-write' || record.uiAccess === 'danger-full-access'
+      ? record.uiAccess : undefined,
     collaborationMode: record.collaborationMode === 'plan' ? 'plan' : 'default',
   }
 }

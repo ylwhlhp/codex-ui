@@ -24,3 +24,29 @@ describe('app-server runtime config', () => {
     }
   })
 })
+
+import { vi } from 'vitest'
+import { applyTurnAccess, readCliVersion } from './appServerRuntimeConfig'
+
+it('defaults to project-limited writes with approval and honors explicit host settings', () => {
+  try {
+    vi.stubEnv('CODEXUI_SANDBOX_MODE', '')
+    vi.stubEnv('CODEXUI_APPROVAL_POLICY', '')
+    expect(buildAppServerArgs()).toContain('sandbox_mode="workspace-write"')
+    expect(buildAppServerArgs()).toContain('approval_policy="on-request"')
+    expect(applyTurnAccess({ uiAccess: 'read-only' })).toEqual({ sandboxPolicy: { type: 'readOnly' } })
+    expect(() => applyTurnAccess({ uiAccess: 'danger-full-access' })).toThrow()
+    vi.stubEnv('CODEXUI_SANDBOX_MODE', 'danger-full-access')
+    expect(applyTurnAccess({ uiAccess: 'danger-full-access' })).toEqual({ sandboxPolicy: { type: 'dangerFullAccess' } })
+    expect(applyTurnAccess({ uiAccess: 'workspace-write' })).toEqual({ sandboxPolicy: { type: 'workspaceWrite' } })
+    vi.stubEnv('CODEXUI_SANDBOX_MODE', 'read-only')
+    expect(() => applyTurnAccess({ uiAccess: 'workspace-write' })).toThrow()
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
+it('reads the executable version from the handshake including alpha builds', () => {
+  expect(readCliVersion('codex-web-local/0.166.0-alpha.5.1 (Windows)')).toBe('0.166.0-alpha.5.1')
+  expect(readCliVersion(undefined)).toBeUndefined()
+})

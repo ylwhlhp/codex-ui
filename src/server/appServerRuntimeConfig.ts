@@ -21,8 +21,8 @@ type AppServerRuntimeConfig = {
 }
 
 const DEFAULT_RUNTIME_CONFIG: AppServerRuntimeConfig = {
-  sandboxMode: 'danger-full-access',
-  approvalPolicy: 'never',
+  sandboxMode: 'workspace-write',
+  approvalPolicy: 'on-request',
   memories: true,
 }
 
@@ -86,4 +86,18 @@ export function parseSandboxMode(value: string): CodexSandboxMode | null {
 export function parseApprovalPolicy(value: string): CodexApprovalPolicy | null {
   const candidate = value.trim().toLowerCase()
   return APPROVAL_POLICIES.has(candidate as CodexApprovalPolicy) ? candidate as CodexApprovalPolicy : null
+}
+
+export function readCliVersion(agent: unknown): string | undefined {
+  return typeof agent === 'string' ? agent.match(/^[^/]+\/(\d+\.\d+\.\d+[a-zA-Z0-9.+-]*)/)?.[1] : undefined
+}
+
+export function applyTurnAccess(params: Record<string, unknown>): Record<string, unknown> {
+  const { uiAccess, ...rest } = params
+  const host = readSandboxModeFromEnv()
+  const mode = uiAccess ?? host
+  if (mode === 'read-only') return { ...rest, sandboxPolicy: { type: 'readOnly' } }
+  if (mode === 'workspace-write' && host !== 'read-only') return { ...rest, sandboxPolicy: { type: 'workspaceWrite' } }
+  if (mode === 'danger-full-access' && host === mode) return { ...rest, sandboxPolicy: { type: 'dangerFullAccess' } }
+  throw new Error('The requested access exceeds the host setting')
 }

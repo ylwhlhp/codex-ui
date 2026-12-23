@@ -229,6 +229,15 @@
                 <span class="sidebar-settings-label">{{ t('When busy, send as') }}</span>
                 <span class="sidebar-settings-value">{{ inProgressSendMode === 'steer' ? t('Steer') : t('Queue') }}</span>
               </button>
+              <div class="sidebar-settings-row sidebar-settings-row--select" :title="t('Applies to new turns in this tab. Running turns keep their current permissions.')">
+                <span class="sidebar-settings-label">{{ t('New task access') }}</span>
+                <ComposerDropdown class="sidebar-settings-provider-dropdown" :model-value="effectiveAccess"
+                  :options="accessOptions" menu-align="end" @update:model-value="chooseTurnAccess" />
+              </div>
+              <div v-if="appServerHealth?.cliVersion" class="sidebar-settings-row" :title="appServerHealth.commandPath">
+                <span class="sidebar-settings-label">Codex CLI</span>
+                <span class="sidebar-settings-value">{{ appServerHealth.cliVersion }}</span>
+              </div>
               <button class="sidebar-settings-row" type="button" :title="SETTINGS_HELP.appearance" @click="cycleDarkMode">
                 <span class="sidebar-settings-label">{{ t('Appearance') }}</span>
                 <span class="sidebar-settings-value">{{ darkMode === 'system' ? t('System') : darkMode === 'dark' ? t('Dark') : t('Light') }}</span>
@@ -1426,6 +1435,8 @@ const {
   selectedSpeedMode,
   codexCliMissingError,
   appServerHealth,
+  effectiveAccess,
+  turnAccess,
   installedSkills,
   accountRateLimitSnapshots,
   messages,
@@ -1620,6 +1631,20 @@ const DICTATION_LANGUAGE_KEY = 'codex-web-local.dictation-language.v1'
 const CHAT_WIDTH_KEY = 'codex-web-local.chat-width.v1'
 const MOBILE_RESUME_RELOAD_MIN_HIDDEN_MS = 400
 const sendWithEnter = ref(loadBoolPref(SEND_WITH_ENTER_KEY, true))
+const accessOptions = computed(() => {
+  const ceiling = appServerHealth.value?.sandboxMode ?? 'workspace-write'
+  const options = [{ value: 'read-only', label: t('Read only') }]
+  if (ceiling !== 'read-only') options.push({ value: 'workspace-write', label: t('Project files') })
+  if (ceiling === 'danger-full-access') options.push({ value: ceiling, label: t('Full access') })
+  return options
+})
+
+function chooseTurnAccess(value: string): void {
+  if (value === 'read-only' || value === 'workspace-write') turnAccess.value = value
+  if (value === 'danger-full-access' && appServerHealth.value?.sandboxMode === value
+      && window.confirm(t('Allow full access for new tasks in this tab?'))) turnAccess.value = value
+}
+
 const inProgressSendMode = ref<'steer' | 'queue'>(loadInProgressSendModePref())
 const darkMode = ref<'system' | 'light' | 'dark'>(loadDarkModePref())
 const chatWidth = ref<ChatWidthMode>(loadChatWidthPref())

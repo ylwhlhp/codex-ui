@@ -25,7 +25,7 @@ Return to the [manual test index](../../tests.md).
 | [Feature: Worktree branch selector sorts branches by last active commit](worktree-branch-selector-sorts-branches-by-last-active-commit.md) |
 | [Feature: New worktree base-branch dropdown aligns on same row to the right](new-worktree-base-branch-dropdown-aligns-on-same-row-to-the-right.md) |
 | [Feature: New worktree creation uses detached HEAD parity behavior](new-worktree-creation-uses-detached-head-parity-behavior.md) |
-| [Feature: Rollback undoes apply_patch file changes](rollback-undoes-apply-patch-file-changes.md) |
+| [Feature: Editing history preserves working files](rollback-undoes-apply-patch-file-changes.md) |
 | [Fix: Codex.app "New Worktree" Button Missing After Account Switch (CDP Injection)](codex-app-new-worktree-button-missing-after-account-switch-cdp-injection.md) |
 | [User message edit action replaces rollback button](user-message-edit-action-replaces-rollback-button.md) |
 | [Thread menu copy path action](thread-menu-copy-path-action.md) |

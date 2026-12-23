@@ -1574,6 +1574,8 @@ describe('provider model selection', () => {
       undefined,
       [],
       'default',
+      undefined,
+      'workspace-write',
     )
     expect(state.readModelIdForThread('codex-thread')).toBe('gpt-5.5')
     expect(state.messages.value.some((message) => (

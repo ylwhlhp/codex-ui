@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { handleAccountRoutes } from './accountRoutes.js'
-import { buildAppServerArgs } from './appServerRuntimeConfig.js'
+import { buildAppServerArgs, applyTurnAccess, readCliVersion, resolveAppServerRuntimeConfig } from './appServerRuntimeConfig.js'
 import { callRpcWithRateLimitDecodeRecovery } from './rateLimitDecodeRecovery.js'
 import { handleReviewRoutes } from './reviewGit.js'
 import { handleSkillsRoutes, initializeSkillsSyncOnStartup } from './skillsRoutes.js'
@@ -5593,6 +5593,7 @@ const FIRST_LAUNCH_PLUGINS_CARD_DISMISSED_KEY = 'first-launch-plugins-card-dismi
 const THREAD_QUEUE_STATE_KEY = 'thread-queue-state'
 
 type StoredQueuedMessage = {
+  uiAccess?: string
   id: string
   text: string
   imageUrls: string[]
@@ -5651,6 +5652,7 @@ function normalizeStoredQueuedMessage(value: unknown): StoredQueuedMessage | nul
   return {
     id,
     text: typeof record.text === 'string' ? record.text : '',
+    ...(typeof record.uiAccess === 'string' ? { uiAccess: record.uiAccess } : {}),
     imageUrls: normalizeStringArray(record.imageUrls),
     skills: normalizeNamedPathItems(record.skills),
     fileAttachments: normalizeFileAttachments(record.fileAttachments),
@@ -6468,6 +6470,8 @@ const MERGEABLE_ITEM_TYPES = new Set([
 ])
 
 class AppServerProcess {
+  private cliVersion?: string
+  private commandPath?: string
   private process: ChildProcessWithoutNullStreams | null = null
   private readonly processManager = new CodexProcessManager()
   private initialized = false
@@ -6540,6 +6544,8 @@ class AppServerProcess {
     const config = this.buildAppServerConfig()
     this.activeConfigSignature = this.getAppServerConfigSignature(config)
     const codexCommand = this.getCodexCommand()
+    this.commandPath = codexCommand.command
+    this.cliVersion = undefined
     const spawnEnv = Object.keys(config.env).length > 0
       ? { ...process.env, ...config.env }
       : undefined
@@ -6968,7 +6974,8 @@ class AppServerProcess {
       capabilities: {
         experimentalApi: true,
       },
-    }).then(() => {
+    }).then(result => {
+      this.cliVersion = readCliVersion(asRecord(result)?.userAgent)
       this.sendLine({
         jsonrpc: '2.0',
         method: 'initialized',
@@ -6996,11 +7003,12 @@ class AppServerProcess {
   }
 
   getHealth(): CodexAppServerHealth {
-    return this.processManager.getHealth()
+    const { sandboxMode, approvalPolicy } = resolveAppServerRuntimeConfig()
+    return { ...this.processManager.getHealth(), sandboxMode, approvalPolicy, cliVersion: this.cliVersion, commandPath: this.commandPath }
   }
 
   onHealthChange(listener: (health: CodexAppServerHealth) => void): () => void {
-    return this.processManager.subscribeHealth(listener)
+    return this.processManager.subscribeHealth(() => listener(this.getHealth()))
   }
 
   async respondToServerRequest(payload: unknown): Promise<void> {
@@ -7194,7 +7202,7 @@ export async function dispatchBridgeRpc(
     if (page) return page
   }
   if (method === 'codex-ui/turn/start' || method === 'turn/start') {
-    return threadWriterCoordinator.startTurn(paramsRecord)
+    return threadWriterCoordinator.startTurn(applyTurnAccess(paramsRecord))
   }
   if (method === 'codex-ui/thread/release') {
     const threadId = readNonEmptyString(paramsRecord.threadId)
@@ -7346,6 +7354,7 @@ export class BackendQueueProcessor {
         if (!item || (!item.text.trim() && !item.imageUrls.length && !item.fileAttachments.length)) {
           throw new Error('Invalid queued message')
         }
+        applyTurnAccess({ uiAccess: item.uiAccess })
         if (!queue.some(m => m.id === item.id)) {
           const at = queue.findIndex(m => m.id === op.beforeId)
           queue.splice(at < 0 ? queue.length : at, 0, item)
@@ -7443,6 +7452,7 @@ export class BackendQueueProcessor {
 
     const params: Record<string, unknown> = {
       threadId: turn.threadId,
+      uiAccess: turn.message.uiAccess,
       clientUserMessageId: turn.message.id,
       input,
     }
@@ -7471,7 +7481,7 @@ export class BackendQueueProcessor {
   private async startQueuedTurn(turn: BackendQueuedTurn): Promise<void> {
     const result = asRecord(await this.threadWriterCoordinator.startTurnLocked(
       turn.threadId,
-      await this.buildQueuedTurnParams(turn),
+      applyTurnAccess(await this.buildQueuedTurnParams(turn)),
     ))
     if (!readNonEmptyString(asRecord(result?.turn)?.id)) throw new Error('Turn delivery not confirmed')
   }

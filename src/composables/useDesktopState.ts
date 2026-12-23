@@ -1,3 +1,4 @@
+import type { TurnAccess } from '../realtimeProtocol'
 import { computed, ref } from 'vue'
 import {
 
@@ -1479,6 +1480,7 @@ export function useDesktopState() {
     collaborationMode: CollaborationModeKind
   }
   type PendingTurnRequest = {
+    uiAccess?: TurnAccess
     text: string
     imageUrls: string[]
     skills: Array<{ name: string; path: string }>
@@ -1546,6 +1548,8 @@ export function useDesktopState() {
 
   const error = ref('')
   const appServerHealth = ref<CodexAppServerHealth | null>(null)
+  const turnAccess = ref<TurnAccess | undefined>()
+  const effectiveAccess = computed(() => turnAccess.value ?? appServerHealth.value?.sandboxMode ?? 'workspace-write')
   const isPolling = ref(false)
   const hasLoadedThreads = ref(false)
 
@@ -1976,7 +1980,7 @@ export function useDesktopState() {
         pending.effort || undefined,
         pending.skills.length > 0 ? pending.skills : undefined,
         pending.fileAttachments,
-        pending.collaborationMode,
+        pending.collaborationMode, undefined, pending.uiAccess,
       )
 
       scheduleRateLimitRefresh()
@@ -4960,7 +4964,7 @@ export function useDesktopState() {
         action: 'add',
         beforeId: typeof queueInsertIndex === 'number' ? queue[queueInsertIndex]?.id : undefined,
         message: {
-          id, text: nextText, imageUrls, skills, fileAttachments,
+          id, text: nextText, imageUrls, skills, fileAttachments, uiAccess: effectiveAccess.value,
           collaborationMode: collaborationModeOverride ?? selectedCollaborationMode.value,
         },
       })
@@ -5141,7 +5145,9 @@ export function useDesktopState() {
     const normalizedSkills = skills.map((skill) => ({ name: skill.name, path: skill.path }))
     const normalizedFileAttachments = fileAttachments.map((file) => ({ ...file }))
 
+    const uiAccess = effectiveAccess.value
     setPendingTurnRequest(threadId, {
+      uiAccess,
       text: normalizedText,
       imageUrls: [...normalizedImageUrls],
       skills: normalizedSkills,
@@ -5164,12 +5170,13 @@ export function useDesktopState() {
           reasoningEffort || undefined,
           skills.length > 0 ? skills : undefined,
           fileAttachments,
-          collaborationMode,
+          collaborationMode, undefined, uiAccess,
         )
       } catch (unknownError) {
         if (modelId && modelId !== MODEL_FALLBACK_ID && isUnsupportedChatGptModelError(unknownError)) {
           await applyFallbackModelSelection(threadId)
           setPendingTurnRequest(threadId, {
+            uiAccess,
             text: normalizedText,
             imageUrls: [...normalizedImageUrls],
             skills: normalizedSkills,
@@ -5186,7 +5193,7 @@ export function useDesktopState() {
             reasoningEffort || undefined,
             skills.length > 0 ? skills : undefined,
             fileAttachments,
-            collaborationMode,
+            collaborationMode, undefined, uiAccess,
           )
         } else {
           throw unknownError
@@ -5740,6 +5747,8 @@ export function useDesktopState() {
     selectedSpeedMode,
     codexCliMissingError,
     appServerHealth,
+    turnAccess,
+    effectiveAccess,
     installedSkills,
     accountRateLimitSnapshots,
     messages,

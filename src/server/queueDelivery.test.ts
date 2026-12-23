@@ -45,7 +45,9 @@ describe('shared queue delivery', () => {
     expect((await read())['thread-queue-state']).toBeUndefined()
   })
   it('keeps the message on disk until the automatic send is acknowledged', async () => {
-    await add('A')
+    vi.stubEnv('CODEXUI_SANDBOX_MODE', '')
+    vi.stubEnv('CODEXUI_APPROVAL_POLICY', '')
+    await processor.mutate('shared', { action: 'add', message: { id: 'A', text: 'test', uiAccess: 'danger-full-access' } })
     let retained = false
     rpc.mockImplementation(async method => {
       if (method === 'thread/read') return { thread: { status: { type: 'idle' }, turns: [] } }
@@ -57,6 +59,9 @@ describe('shared queue delivery', () => {
     })
     await processor.processThreadQueue('shared')
     expect(retained).toBe(true)
+    expect(rpc).toHaveBeenCalledWith('turn/start', expect.objectContaining({
+      approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' },
+    }))
     expect((await read())['thread-queue-state']).toBeUndefined()
   })
 })

@@ -8,6 +8,8 @@ export type CodexAppServerHealth = {
   cliVersion?: string
   commandPath?: string
   sandboxMode?: TurnAccess
+  maxSandboxMode?: TurnAccess
+  fullAccessApprovalPolicy?: string
   approvalPolicy?: string
   state: CodexProcessState
   commandSource: CodexCommandSource

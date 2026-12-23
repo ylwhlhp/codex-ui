@@ -1,13 +1,15 @@
 <template>
-  <div ref="rootRef" class="composer-dropdown">
+  <div ref="rootRef" class="composer-dropdown" @keydown.esc="isOpen = false">
     <button
       class="composer-dropdown-trigger"
       type="button"
       :title="triggerAccessibleLabel"
       :aria-label="triggerAccessibleLabel"
       :disabled="disabled"
+      :aria-expanded="isOpen"
       @click="onToggle"
     >
+      <slot name="prefix" />
       <component :is="selectedPrefixIcon" v-if="selectedPrefixIcon" class="composer-dropdown-prefix-icon" />
       <span v-if="!iconOnly" class="composer-dropdown-value">{{ selectedLabel }}</span>
       <IconTablerChevronDown class="composer-dropdown-chevron" />
@@ -31,19 +33,22 @@
             class="composer-dropdown-search-input"
             type="text"
             :placeholder="searchPlaceholderText"
-            @keydown.esc.prevent="onEscapeSearch"
+            @keydown.esc.stop.prevent="onEscapeSearch"
           />
         </div>
 
+        <slot name="header" />
         <ul class="composer-dropdown-options" role="listbox">
           <li v-for="option in filteredOptions" :key="option.value">
             <button
               class="composer-dropdown-option"
               :class="{ 'is-selected': option.value === modelValue }"
               type="button"
+              role="option"
+              :aria-selected="option.value === modelValue"
               @click="onSelect(option.value)"
             >
-              {{ option.label }}
+              <slot name="option" :option="option" :selected="option.value === modelValue">{{ option.label }}</slot>
             </button>
           </li>
           <li v-if="filteredOptions.length === 0" class="composer-dropdown-empty">
@@ -63,6 +68,7 @@ import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
 type DropdownOption = {
   value: string
   label: string
+  description?: string
 }
 
 const props = defineProps<{

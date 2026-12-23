@@ -7000,8 +7000,11 @@ class AppServerProcess {
   }
 
   getHealth(): CodexAppServerHealth {
-    const { sandboxMode, approvalPolicy } = resolveAppServerRuntimeConfig()
-    return { ...this.processManager.getHealth(), sandboxMode, approvalPolicy, cliVersion: this.cliVersion, commandPath: this.commandPath }
+    const { sandboxMode, maxSandboxMode, approvalPolicy, fullAccessApprovalPolicy } = resolveAppServerRuntimeConfig()
+    return {
+      ...this.processManager.getHealth(), sandboxMode, maxSandboxMode, approvalPolicy, fullAccessApprovalPolicy,
+      cliVersion: this.cliVersion, commandPath: this.commandPath,
+    }
   }
 
   onHealthChange(listener: (health: CodexAppServerHealth) => void): () => void {
@@ -7841,6 +7844,11 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       }
 
       const url = new URL(req.url, 'http://localhost')
+
+      if (url.pathname === '/codex-api/health' && req.method === 'GET') {
+        setJson(res, 200, { data: appServer.getHealth() })
+        return
+      }
 
       if (url.pathname === '/codex-api/zen-proxy/v1/responses' && req.method === 'POST') {
         if (!isLoopbackRemoteAddress(req.socket.remoteAddress)) {

@@ -1755,3 +1755,31 @@ it('posts a single message and keeps it visible on failed queue steering', async
   expect(gatewayMocks.mutateThreadQueue).toHaveBeenLastCalledWith('test-live', { action: 'steer', id: item.id, expectedTurnId: 'live-1' })
   expect(state.selectedThreadQueuedMessages.value[0].text).toBe('later')
 })
+
+it('captures access before creating a thread, restores it only for allowed hosts and keeps queue permissions', async () => {
+  installTestWindow()
+  const storage = new Map<string, string>()
+  Object.defineProperty(window, 'sessionStorage', { value: {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  } })
+  const state = useDesktopState()
+  const health = { ...await gatewayMocks.getAppServerHealth(), sandboxMode: 'workspace-write', maxSandboxMode: 'danger-full-access' }
+  state.appServerHealth.value = health
+  expect(state.effectiveAccess.value).toBe('workspace-write')
+  state.chooseTurnAccess('danger-full-access')
+  const restored = useDesktopState()
+  expect(restored.effectiveAccess.value).toBe('workspace-write')
+  restored.appServerHealth.value = health
+  expect(restored.effectiveAccess.value).toBe('danger-full-access')
+  restored.appServerHealth.value = { ...health, maxSandboxMode: 'read-only', sandboxMode: 'read-only' }
+  expect(restored.effectiveAccess.value).toBe('read-only')
+  gatewayMocks.startThread.mockResolvedValueOnce({ threadId: 'access-test', model: 'test-model' })
+  gatewayMocks.startThreadTurn.mockResolvedValue('live')
+  const sent = state.sendMessageToNewThread('start', '/tmp/project')
+  state.chooseTurnAccess('workspace-write')
+  await sent
+  expect(gatewayMocks.startThreadTurn.mock.calls.at(-1)?.[9]).toBe('danger-full-access')
+  await state.sendMessageToSelectedThread('queued', [], [], 'queue')
+  expect(gatewayMocks.mutateThreadQueue.mock.calls.at(-1)?.[1].message.uiAccess).toBe('workspace-write')
+})

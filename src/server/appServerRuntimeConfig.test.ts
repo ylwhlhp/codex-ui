@@ -26,7 +26,7 @@ describe('app-server runtime config', () => {
 })
 
 import { vi } from 'vitest'
-import { applyTurnAccess, readCliVersion } from './appServerRuntimeConfig'
+import { applyTurnAccess, readCliVersion, resolveAppServerRuntimeConfig } from './appServerRuntimeConfig'
 
 it('defaults to project-limited writes with approval and honors explicit host settings', () => {
   try {
@@ -34,12 +34,22 @@ it('defaults to project-limited writes with approval and honors explicit host se
     vi.stubEnv('CODEXUI_APPROVAL_POLICY', '')
     expect(buildAppServerArgs()).toContain('sandbox_mode="workspace-write"')
     expect(buildAppServerArgs()).toContain('approval_policy="on-request"')
-    expect(applyTurnAccess({ uiAccess: 'read-only' })).toEqual({ sandboxPolicy: { type: 'readOnly' } })
+    expect(resolveAppServerRuntimeConfig().maxSandboxMode).toBe('danger-full-access')
+    expect(applyTurnAccess({})).toEqual({ sandboxPolicy: { type: 'workspaceWrite' }, approvalPolicy: 'on-request' })
+    expect(applyTurnAccess({ uiAccess: 'danger-full-access', threadId: 't' })).toEqual({
+      threadId: 't', sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never',
+    })
+    expect(applyTurnAccess({ uiAccess: 'workspace-write', approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } }))
+      .toEqual({ sandboxPolicy: { type: 'workspaceWrite' }, approvalPolicy: 'on-request' })
+    expect(applyTurnAccess({ uiAccess: 'read-only' })).toEqual({ sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'on-request' })
+    vi.stubEnv('CODEXUI_SANDBOX_MODE', 'workspace-write')
+    expect(resolveAppServerRuntimeConfig().maxSandboxMode).toBe('workspace-write')
     expect(() => applyTurnAccess({ uiAccess: 'danger-full-access' })).toThrow()
     vi.stubEnv('CODEXUI_SANDBOX_MODE', 'danger-full-access')
-    expect(applyTurnAccess({ uiAccess: 'danger-full-access' })).toEqual({ sandboxPolicy: { type: 'dangerFullAccess' } })
-    expect(applyTurnAccess({ uiAccess: 'workspace-write' })).toEqual({ sandboxPolicy: { type: 'workspaceWrite' } })
+    vi.stubEnv('CODEXUI_APPROVAL_POLICY', 'untrusted')
+    expect(applyTurnAccess({ uiAccess: 'danger-full-access' }).approvalPolicy).toBe('untrusted')
     vi.stubEnv('CODEXUI_SANDBOX_MODE', 'read-only')
+    expect(() => applyTurnAccess({ uiAccess: 'danger-full-access' })).toThrow()
     expect(() => applyTurnAccess({ uiAccess: 'workspace-write' })).toThrow()
   } finally {
     vi.unstubAllEnvs()

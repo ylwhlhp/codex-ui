@@ -258,6 +258,33 @@
 
         <template v-if="!isDictationRecording">
           <ComposerDropdown
+            class="turn-access"
+            :class="{ 'is-full': selectedAccess === 'danger-full-access' }"
+            :model-value="selectedAccess"
+            :options="accessOptions"
+            :disabled="isComposerConfigDisabled"
+            open-direction="up"
+            @update:model-value="emit('update:selected-access', $event)"
+          >
+            <template #prefix><TurnAccessIcon :mode="selectedAccess" /></template>
+            <template #header>
+              <p class="turn-access-heading">{{ t('Permissions for new turns in this tab') }}</p>
+            </template>
+            <template #option="{ option, selected }">
+              <span class="turn-access-option" :class="{ 'is-full': option.value === 'danger-full-access' }">
+                <TurnAccessIcon :mode="option.value" />
+                <span>
+                  <strong>{{ option.label }}</strong>
+                  <small>{{ option.description }}</small>
+                </span>
+                <svg v-if="selected" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+              </span>
+            </template>
+          </ComposerDropdown>
+
+          <ComposerDropdown
             class="thread-composer-control"
             :model-value="selectedModel"
             :options="modelOptions"
@@ -423,6 +450,7 @@ import IconTablerMicrophone from '../icons/IconTablerMicrophone.vue'
 import IconTablerMinimize from '../icons/IconTablerMinimize.vue'
 import IconTablerPlayerStopFilled from '../icons/IconTablerPlayerStopFilled.vue'
 import ComposerDropdown from './ComposerDropdown.vue'
+import TurnAccessIcon from '../icons/TurnAccessIcon.vue'
 import ComposerSearchDropdown from './ComposerSearchDropdown.vue'
 
 type SkillSourceBadge = {
@@ -440,6 +468,8 @@ const props = defineProps<{
   selectedCollaborationMode: CollaborationModeKind
   models: string[]
   selectedModel: string
+  selectedAccess: string
+  accessOptions: Array<{ value: string; label: string; description: string }>
   selectedReasoningEffort: ReasoningEffort | ''
   selectedSpeedMode: SpeedMode
   skills?: SkillItem[]
@@ -485,6 +515,7 @@ const emit = defineEmits<{
   submit: [payload: SubmitPayload]
   interrupt: []
   'update:selected-collaboration-mode': [mode: CollaborationModeKind]
+  'update:selected-access': [value: string]
   'update:selected-model': [modelId: string]
   'update:selected-reasoning-effort': [effort: ReasoningEffort | '']
   'update:selected-speed-mode': [mode: SpeedMode]
@@ -1900,6 +1931,7 @@ watch(
 
 .thread-composer-shell {
   @apply relative rounded-2xl border border-zinc-300 bg-white p-2 sm:p-3 shadow-sm;
+  container-type: inline-size;
 }
 
 .thread-composer:has(.thread-composer-input-wrap--expanded) .thread-composer-shell {
@@ -2214,6 +2246,63 @@ watch(
   @apply opacity-50;
 }
 
+.turn-access {
+  @apply shrink-0;
+}
+
+.turn-access :deep(.composer-dropdown-trigger) {
+  @apply rounded-full px-2 text-zinc-600 hover:bg-zinc-100 focus-visible:ring-2 focus-visible:ring-zinc-400;
+}
+
+.turn-access.is-full :deep(.composer-dropdown-trigger) {
+  @apply bg-orange-50 text-orange-700 hover:bg-orange-100;
+}
+
+.turn-access :deep(.composer-dropdown-chevron) {
+  color: inherit;
+}
+
+.turn-access :deep(.composer-dropdown-menu) {
+  width: min(21rem, calc(100vw - 16px));
+  min-width: 0;
+  @apply rounded-2xl p-1.5;
+}
+
+.turn-access-heading {
+  @apply m-0 px-2 py-1 text-xs text-zinc-500;
+}
+
+.turn-access-option {
+  @apply grid w-full items-center gap-2;
+  grid-template-columns: 1rem 1fr 1rem;
+}
+
+.turn-access-option strong {
+  @apply block text-sm font-medium;
+}
+
+.turn-access-option small {
+  @apply block text-xs leading-4 opacity-80 whitespace-normal;
+}
+
+.turn-access-option.is-full {
+  @apply text-orange-700;
+}
+
+.turn-access-option svg {
+  @apply h-4 w-4;
+}
+
+@container (max-width: 560px) {
+  .thread-composer-controls:not(.thread-composer-controls--recording) {
+    @apply flex-wrap gap-y-1;
+  }
+
+  .turn-access {
+    @apply order-last w-full;
+  }
+}
+
 .thread-composer-control {
   @apply shrink-1 min-w-0;
 }
@@ -2224,11 +2313,11 @@ watch(
 
 
 .thread-composer-actions {
-  @apply ml-auto flex min-w-0 items-center gap-2;
+  @apply ml-auto flex shrink-0 items-center gap-2;
 }
 
 .thread-composer-actions--recording {
-  @apply ml-0 flex-1;
+  @apply ml-0 min-w-0 flex-1;
 }
 
 .thread-composer-mic {

@@ -16,12 +16,16 @@ export type CodexApprovalPolicy = 'untrusted' | 'on-failure' | 'on-request' | 'n
 
 type AppServerRuntimeConfig = {
   sandboxMode: CodexSandboxMode
+  maxSandboxMode: CodexSandboxMode
+  fullAccessApprovalPolicy: CodexApprovalPolicy
   approvalPolicy: CodexApprovalPolicy
   memories: boolean
 }
 
 const DEFAULT_RUNTIME_CONFIG: AppServerRuntimeConfig = {
   sandboxMode: 'workspace-write',
+  maxSandboxMode: 'danger-full-access',
+  fullAccessApprovalPolicy: 'never',
   approvalPolicy: 'on-request',
   memories: true,
 }
@@ -58,9 +62,15 @@ function readMemoriesFromEnv(): boolean {
 }
 
 export function resolveAppServerRuntimeConfig(): AppServerRuntimeConfig {
+  const sandboxMode = readSandboxModeFromEnv()
+  const approvalPolicy = readApprovalPolicyFromEnv()
+  // An explicit host setting is a ceiling. The default only sets the initial selection.
   return {
-    sandboxMode: readSandboxModeFromEnv(),
-    approvalPolicy: readApprovalPolicyFromEnv(),
+    sandboxMode,
+    maxSandboxMode: process.env.CODEXUI_SANDBOX_MODE?.trim() ? sandboxMode : DEFAULT_RUNTIME_CONFIG.maxSandboxMode,
+    fullAccessApprovalPolicy: process.env.CODEXUI_APPROVAL_POLICY?.trim()
+      ? approvalPolicy : DEFAULT_RUNTIME_CONFIG.fullAccessApprovalPolicy,
+    approvalPolicy,
     memories: readMemoriesFromEnv(),
   }
 }
@@ -94,10 +104,15 @@ export function readCliVersion(agent: unknown): string | undefined {
 
 export function applyTurnAccess(params: Record<string, unknown>): Record<string, unknown> {
   const { uiAccess, ...rest } = params
-  const host = readSandboxModeFromEnv()
-  const mode = uiAccess ?? host
-  if (mode === 'read-only') return { ...rest, sandboxPolicy: { type: 'readOnly' } }
-  if (mode === 'workspace-write' && host !== 'read-only') return { ...rest, sandboxPolicy: { type: 'workspaceWrite' } }
-  if (mode === 'danger-full-access' && host === mode) return { ...rest, sandboxPolicy: { type: 'dangerFullAccess' } }
+  const { sandboxMode, maxSandboxMode, approvalPolicy, fullAccessApprovalPolicy } = resolveAppServerRuntimeConfig()
+  const mode = uiAccess ?? sandboxMode
+  // Always reset both fields: a resumed thread can retain the previous turn's overrides.
+  if (mode === 'read-only') return { ...rest, sandboxPolicy: { type: 'readOnly' }, approvalPolicy }
+  if (mode === 'workspace-write' && maxSandboxMode !== 'read-only') {
+    return { ...rest, sandboxPolicy: { type: 'workspaceWrite' }, approvalPolicy }
+  }
+  if (mode === 'danger-full-access' && maxSandboxMode === mode) {
+    return { ...rest, sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: uiAccess ? fullAccessApprovalPolicy : approvalPolicy }
+  }
   throw new Error('The requested access exceeds the host setting')
 }

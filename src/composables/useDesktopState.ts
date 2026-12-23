@@ -1549,8 +1549,31 @@ export function useDesktopState() {
 
   const error = ref('')
   const appServerHealth = ref<CodexAppServerHealth | null>(null)
-  const turnAccess = ref<TurnAccess | undefined>()
-  const effectiveAccess = computed(() => turnAccess.value ?? appServerHealth.value?.sandboxMode ?? 'workspace-write')
+  const accessKey = 'codex-web-local.turn-access.v1'
+  const turnAccess = ref<string | null>(null)
+  try {
+    turnAccess.value = window.sessionStorage.getItem(accessKey)
+  } catch { /* Tab storage may be disabled. */ }
+  const allowedTurnAccess = computed<TurnAccess[]>(() => {
+    const health = appServerHealth.value
+    const limit = health?.maxSandboxMode ?? health?.sandboxMode ?? 'workspace-write'
+    const modes: TurnAccess[] = []
+    if (limit !== 'read-only') modes.push('workspace-write')
+    if (limit === 'danger-full-access') modes.push('danger-full-access')
+    modes.push('read-only')
+    return modes
+  })
+  const effectiveAccess = computed<TurnAccess>(() => {
+    const selected = allowedTurnAccess.value.find(mode => mode === turnAccess.value)
+    return selected ?? appServerHealth.value?.sandboxMode ?? 'workspace-write'
+  })
+  function chooseTurnAccess(value: string): void {
+    if (!allowedTurnAccess.value.some(mode => mode === value)) return
+    turnAccess.value = value
+    try {
+      window.sessionStorage.setItem(accessKey, value)
+    } catch { /* Keep the choice in memory. */ }
+  }
   const isPolling = ref(false)
   const hasLoadedThreads = ref(false)
 
@@ -4944,6 +4967,7 @@ export function useDesktopState() {
     const nextText = text.trim()
     if (!threadId || (!nextText && imageUrls.length === 0 && fileAttachments.length === 0)) return
 
+    const uiAccess = effectiveAccess.value
     if (await maybeReplyToPendingUserInputRequest(threadId, nextText, imageUrls, skills, fileAttachments)) {
       return
     }
@@ -4957,7 +4981,7 @@ export function useDesktopState() {
         action: 'add',
         beforeId: typeof queueInsertIndex === 'number' ? queue[queueInsertIndex]?.id : undefined,
         message: {
-          id, text: nextText, imageUrls, skills, fileAttachments, uiAccess: effectiveAccess.value,
+          id, text: nextText, imageUrls, skills, fileAttachments, uiAccess,
           collaborationMode: collaborationModeOverride ?? selectedCollaborationMode.value,
         },
       })
@@ -5008,6 +5032,7 @@ export function useDesktopState() {
         skills,
         fileAttachments,
         collaborationModeOverride,
+        uiAccess,
       )
     } catch (unknownError) {
       shouldAutoScrollOnNextAgentEvent = false
@@ -5026,6 +5051,7 @@ export function useDesktopState() {
     imageUrls: string[] = [],
     skills: Array<{ name: string; path: string }> = [],
     fileAttachments: FileAttachment[] = [],
+    uiAccess = effectiveAccess.value,
   ): Promise<string> {
     if (isUpdatingSpeedMode.value) return ''
 
@@ -5082,7 +5108,7 @@ export function useDesktopState() {
       const capturedThreadId = threadId
       const capturedCwd = targetCwd || null
       const capturedPrompt = nextText
-      void startTurnForThread(threadId, nextText, imageUrls, skills, fileAttachments, selectedMode)
+      void startTurnForThread(threadId, nextText, imageUrls, skills, fileAttachments, selectedMode, uiAccess)
         .catch((unknownError) => {
           shouldAutoScrollOnNextAgentEvent = false
           setThreadInProgress(threadId, false)
@@ -5118,7 +5144,8 @@ export function useDesktopState() {
     imageUrls: string[] = [],
     skills: Array<{ name: string; path: string }> = [],
     fileAttachments: FileAttachment[] = [],
-    collaborationModeOverride?: CollaborationModeKind,
+    collaborationModeOverride: CollaborationModeKind | undefined,
+    uiAccess: TurnAccess,
   ): Promise<void> {
     const reasoningEffort = selectedReasoningEffort.value
     const collaborationMode = collaborationModeOverride === 'plan' ? 'plan' : collaborationModeOverride === 'default'
@@ -5138,7 +5165,6 @@ export function useDesktopState() {
     const normalizedSkills = skills.map((skill) => ({ name: skill.name, path: skill.path }))
     const normalizedFileAttachments = fileAttachments.map((file) => ({ ...file }))
 
-    const uiAccess = effectiveAccess.value
     setPendingTurnRequest(threadId, {
       uiAccess,
       text: normalizedText,
@@ -5740,7 +5766,8 @@ export function useDesktopState() {
     selectedSpeedMode,
     codexCliMissingError,
     appServerHealth,
-    turnAccess,
+    allowedTurnAccess,
+    chooseTurnAccess,
     effectiveAccess,
     installedSkills,
     accountRateLimitSnapshots,

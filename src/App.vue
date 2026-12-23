@@ -952,6 +952,8 @@
                 />
                 <ThreadComposer ref="homeThreadComposerRef" :active-thread-id="composerThreadContextId"
                   :cwd="composerCwd"
+                  :selected-access="effectiveAccess" :access-options="accessOptions"
+                  @update:selected-access="chooseTurnAccess"
                   :collaboration-modes="availableCollaborationModes"
                   :selected-collaboration-mode="selectedCollaborationMode"
                   :models="availableModelIds" :selected-model="composerSelectedModelId"
@@ -1034,6 +1036,8 @@
                     ref="threadComposerRef"
                     :active-thread-id="composerThreadContextId"
                     :cwd="composerCwd"
+                    :selected-access="effectiveAccess" :access-options="accessOptions"
+                    @update:selected-access="chooseTurnAccess"
                     :collaboration-modes="availableCollaborationModes"
                     :selected-collaboration-mode="selectedCollaborationMode"
                     :models="availableModelIds"
@@ -1436,7 +1440,8 @@ const {
   codexCliMissingError,
   appServerHealth,
   effectiveAccess,
-  turnAccess,
+  allowedTurnAccess,
+  chooseTurnAccess,
   installedSkills,
   accountRateLimitSnapshots,
   messages,
@@ -1631,19 +1636,25 @@ const DICTATION_LANGUAGE_KEY = 'codex-web-local.dictation-language.v1'
 const CHAT_WIDTH_KEY = 'codex-web-local.chat-width.v1'
 const MOBILE_RESUME_RELOAD_MIN_HIDDEN_MS = 400
 const sendWithEnter = ref(loadBoolPref(SEND_WITH_ENTER_KEY, true))
-const accessOptions = computed(() => {
-  const ceiling = appServerHealth.value?.sandboxMode ?? 'workspace-write'
-  const options = [{ value: 'read-only', label: t('Read only') }]
-  if (ceiling !== 'read-only') options.push({ value: 'workspace-write', label: t('Project files') })
-  if (ceiling === 'danger-full-access') options.push({ value: ceiling, label: t('Full access') })
-  return options
-})
-
-function chooseTurnAccess(value: string): void {
-  if (value === 'read-only' || value === 'workspace-write') turnAccess.value = value
-  if (value === 'danger-full-access' && appServerHealth.value?.sandboxMode === value
-      && window.confirm(t('Allow full access for new tasks in this tab?'))) turnAccess.value = value
-}
+const accessOptions = computed(() => allowedTurnAccess.value.map(value => {
+  const health = appServerHealth.value
+  if (value === 'danger-full-access') {
+    const policy = health?.fullAccessApprovalPolicy ?? health?.approvalPolicy
+    return {
+      value,
+      label: t('Full access'),
+      description: policy && policy !== 'never'
+        ? t('Access all files and the internet. Host approval rules still apply.')
+        : t('Access all files and the internet without asking.'),
+    }
+  }
+  if (value === 'read-only') {
+    return { value, label: t('Read only'), description: t('Read files without making changes.') }
+  }
+  return health?.approvalPolicy === 'never'
+    ? { value, label: t('Project files'), description: t('Only edit files in the project. Other actions are blocked.') }
+    : { value, label: t('Ask for approval'), description: t('Ask before editing outside the project or accessing the internet.') }
+}))
 
 const inProgressSendMode = ref<'steer' | 'queue'>(loadInProgressSendModePref())
 const darkMode = ref<'system' | 'light' | 'dark'>(loadDarkModePref())
@@ -4914,6 +4925,7 @@ async function submitFirstMessageForNewThread(
 ): Promise<void> {
   try {
     worktreeInitStatus.value = { phase: 'idle', title: '', message: '' }
+    const access = effectiveAccess.value
     let targetCwd = newThreadCwd.value
     if (newThreadRuntime.value === 'worktree') {
       worktreeInitStatus.value = {
@@ -4939,7 +4951,7 @@ async function submitFirstMessageForNewThread(
       targetCwd = directory.cwd
       newThreadCwd.value = directory.cwd
     }
-    const threadId = await sendMessageToNewThread(text, targetCwd, imageUrls, skills, fileAttachments)
+    const threadId = await sendMessageToNewThread(text, targetCwd, imageUrls, skills, fileAttachments, access)
     if (!threadId) return
     await router.replace({ name: 'thread', params: { threadId } })
     scheduleMobileConversationJumpToLatest()

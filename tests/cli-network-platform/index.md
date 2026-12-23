@@ -19,8 +19,8 @@ Return to the [manual test index](../../tests.md).
 | [Feature: Cloudflare tunnel QR omits password auto-login path](cloudflare-tunnel-qr-omits-password-auto-login-path.md) |
 | [Feature: Default runtime uses workspace-write sandbox with on-request approvals](default-runtime-uses-workspace-write-sandbox-with-on-request-approvals.md) |
 | [Feature: Windows npx install no longer depends on legacy PTY package](windows-npx-install-no-longer-depends-on-legacy-pty-package.md) |
-| [Feature: Explicit host access and browser permissions](default-runtime-uses-unrestricted-sandbox-and-no-approvals.md) |
-| [Feature: npm run dev exports unrestricted runtime defaults](npm-run-dev-exports-unrestricted-runtime-defaults.md) |
+| [Feature: Choose permissions before sending](default-runtime-uses-unrestricted-sandbox-and-no-approvals.md) |
+| [Feature: Development server respects host permissions](npm-run-dev-exports-unrestricted-runtime-defaults.md) |
 | [Feature: npm run dev2 uses a random Codex home](npm-run-dev2-uses-random-codex-home.md) |
 | [Feature: npm run dev uses CLI server on Android](npm-run-dev-uses-cli-server-on-android.md) |
 | [Feature: CLI auto-stars friuns2/codexui on startup (best-effort)](cli-auto-stars-friuns2-codexui-on-startup-best-effort.md) |

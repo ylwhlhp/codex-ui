@@ -26,3 +26,10 @@ When a turn is already running, the in-progress message path defaults to `Queue`
 - Clear the queue by sending/steering queued items or deleting queued rows
 
 ---
+
+### Steer a running turn
+
+With a disposable running thread, select Steer and send text with an image and skill.
+Verify exactly one turn/steer call with the displayed turn ID, no second turn/start,
+and no reset of the running task. Simulate a stale turn and verify the error appears
+and the empty composer recovers the draft. Remove the test thread afterwards.

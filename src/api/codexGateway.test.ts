@@ -418,3 +418,27 @@ describe('resumeThread', () => {
     ])
   })
 })
+
+describe('live message routing', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('steers the exact running turn with the same text, images and skills, never starting another turn', async () => {
+    const sent: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+      sent.push(JSON.parse(init.body))
+      return Response.json({ result: { turnId: 'active' } })
+    }))
+    expect(await startThreadTurn('th', 'more', ['https://example.test/img'], 'model', 'high',
+      [{ name: 'demo', path: '/demo' }], [], 'plan', 'active')).toBe('active')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].method).toBe('turn/steer')
+    expect(sent[0].params).toMatchObject({ threadId: 'th', expectedTurnId: 'active' })
+    expect(sent[0].params.input.map((i: any) => i.type)).toEqual(['text', 'image', 'skill'])
+    expect(sent[0].params.model).toBeUndefined()
+  })
+  it('does not restart on a stale or mismatched reply', async () => {
+    const fetcher = vi.fn(async () => Response.json({ result: { turnId: 'different' } }))
+    vi.stubGlobal('fetch', fetcher)
+    await expect(startThreadTurn('t', 'more', [], undefined, undefined, [], [], undefined, 'active')).rejects.toThrow()
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+})

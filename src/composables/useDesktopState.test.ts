@@ -1727,3 +1727,13 @@ describe('findAdjacentThreadId', () => {
     expect(findAdjacentThreadId([thread('selected-thread', '/tmp/project')], 'selected-thread')).toBe('')
   })
 })
+
+it('routes a follow-up to the active turn instead of replacing it', async () => {
+  installTestWindow()
+  gatewayMocks.startThreadTurn.mockResolvedValue('live-1')
+  const state = useDesktopState()
+  state.primeSelectedThread('test-live')
+  await state.sendMessageToSelectedThread('start')
+  await state.sendMessageToSelectedThread('more')
+  expect(gatewayMocks.startThreadTurn.mock.calls.at(-1)?.[8]).toBe('live-1')
+})

@@ -5000,18 +5000,16 @@ export function useDesktopState() {
 
     if (isInProgress) {
       shouldAutoScrollOnNextAgentEvent = true
-      void startTurnForThread(
-        threadId,
-        nextText,
-        imageUrls,
-        skills,
-        fileAttachments,
-        collaborationModeOverride,
-      ).catch((unknownError) => {
-        const errorMessage = unknownError instanceof Error ? unknownError.message : 'Unknown application error'
-        setTurnErrorForThread(threadId, errorMessage)
-        error.value = errorMessage
-      })
+      try {
+        const activeId = activeTurnIdByThreadId.value[threadId] || (await getThreadDetail(threadId)).activeTurnId
+        if (!activeId) throw new Error('The turn has ended. Review your message and send it again.')
+        await startThreadTurn(threadId, nextText, imageUrls, undefined, undefined, skills, fileAttachments, undefined, activeId)
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'Failed to steer the active turn'
+        setTurnErrorForThread(threadId, message)
+        error.value = message
+        throw cause
+      }
       return
     }
 

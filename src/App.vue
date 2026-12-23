@@ -3430,7 +3430,14 @@ function onSubmitThreadMessage(payload: { text: string; imageUrls: string[]; fil
     void submitFirstMessageForNewThread(text, payload.imageUrls, payload.skills, payload.fileAttachments)
     return
   }
+  const threadId = selectedThreadId.value
   void sendMessageToSelectedThread(text, payload.imageUrls, payload.skills, payload.mode, payload.fileAttachments, queueInsertIndex)
+    .catch(() => {
+      const composer = threadComposerRef.value
+      if (composer && threadId === selectedThreadId.value && !composer.hasUnsavedDraft()) {
+        composer.hydrateDraft(payload)
+      }
+    })
 }
 
 function onEditQueuedMessage(messageId: string): void {

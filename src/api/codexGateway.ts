@@ -1911,6 +1911,7 @@ export async function startThreadTurn(
   skills?: Array<{ name: string; path: string }>,
   fileAttachments: FileAttachmentParam[] = [],
   collaborationMode?: CollaborationModeKind,
+  expectedTurnId?: string,
 ): Promise<string> {
   try {
     const normalizedModel = model?.trim() ?? ''
@@ -1951,6 +1952,12 @@ export async function startThreadTurn(
         input.push({ type: 'skill', name: skill.name, path: skill.path })
       }
     }
+    if (expectedTurnId !== undefined) {
+      if (!expectedTurnId.trim()) throw new Error('No active turn to steer')
+      const reply = await callRpc<{ turnId: string }>('turn/steer', { threadId, expectedTurnId, input })
+      if (reply?.turnId !== expectedTurnId) throw new Error('The running turn changed. Check the conversation before retrying.')
+      return reply.turnId
+    }
     const attachments = dedupedFileAttachments.map((f) => ({ label: f.label, path: f.path, fsPath: f.fsPath }))
     const params: Record<string, unknown> = {
       threadId,
@@ -1977,7 +1984,7 @@ export async function startThreadTurn(
     const payload = await callRpc<{ turn?: Turn }>('codex-ui/turn/start', params)
     return typeof payload?.turn?.id === 'string' ? payload.turn.id.trim() : ''
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to start turn for thread ${threadId}`, 'turn/start')
+    throw normalizeCodexApiError(error, `Failed to send message for thread ${threadId}`, expectedTurnId ? 'turn/steer' : 'turn/start')
   }
 }
 
